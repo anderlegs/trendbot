@@ -21,6 +21,13 @@ enum Theme {
     static let card = Color(white: 0.11)
 }
 
+/// Отменённый запрос (обновление экрана, уход со вкладки) — это не ошибка связи.
+func isCancel(_ error: Error) -> Bool {
+    if error is CancellationError { return true }
+    if let u = error as? URLError, u.code == .cancelled { return true }
+    return (error as NSError).code == NSURLErrorCancelled
+}
+
 @MainActor
 final class BotModel: ObservableObject {
     @Published var status: Status? = Store.lastStatus
@@ -40,6 +47,7 @@ final class BotModel: ObservableObject {
             error = nil
             WidgetCenter.shared.reloadAllTimelines()
         } catch {
+            if isCancel(error) { return }
             self.error = "Нет связи с ботом: \(error.localizedDescription)"
         }
     }
@@ -52,6 +60,7 @@ final class BotModel: ObservableObject {
             events = Array(try await e.reversed())
             trades = try await t
         } catch {
+            if isCancel(error) { return }
             self.error = error.localizedDescription
         }
     }

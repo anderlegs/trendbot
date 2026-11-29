@@ -87,6 +87,7 @@ struct ChartsView: View {
             image = UIImage(data: try await API.chart(symbol))
             error = nil
         } catch {
+            if isCancel(error) { return }
             self.error = error.localizedDescription
         }
     }
