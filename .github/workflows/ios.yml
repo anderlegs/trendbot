@@ -1,0 +1,55 @@
+name: Build iOS app
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ios
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack uploaded sources
+        run: |
+          if [ -f ios/src.txz ]; then
+            cd ios && tar xJf src.txz && rm src.txz && cd ..
+            git add -A ios
+            git -c user.name="TrendBot CI" -c user.email= commit -m "Unpack iOS sources" && git push
+          fi
+      - name: Tools
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodebuild -project TrendBot.xcodeproj -target TrendBot -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SYMROOT="$PWD/build" build > build.log 2>&1 || {
+              grep -E "error:" build.log | sort -u | head -60 | while IFS= read -r l; do echo "::error::${l#$PWD/}"; done
+              tail -60 build.log
+              exit 1
+            }
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          APP=build/Release-iphoneos/TrendBot.app
+          codesign -f -s - --entitlements Widget/TrendBotWidget.entitlements "$APP/PlugIns/TrendBotWidget.appex"
+          codesign -f -s - --entitlements App/TrendBot.entitlements "$APP"
+          mkdir -p Payload && cp -R "$APP" Payload/ && zip -qry TrendBot.ipa Payload
+          ls -la TrendBot.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrendBot-ipa
+          path: ios/TrendBot.ipa
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest ios/TrendBot.ipa --title "Trend Bot — последняя сборка" --notes "Собрано автоматически. Установка: SideStore → My Apps → + → TrendBot.ipa"
