@@ -20,6 +20,7 @@ struct FeedView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(e.time).font(.caption2).foregroundStyle(.secondary)
                                 Text(e.text).font(.callout)
+                                    .foregroundStyle(e.text.contains("+") && e.text.contains("ВЫХОД") ? Theme.up : (e.text.hasPrefix("❎") ? Theme.down : .primary))
                             }.padding(.vertical, 4)
                         }
                     } else {
@@ -29,8 +30,9 @@ struct FeedView: View {
                                 HStack {
                                     Text(coin(t.symbol)).font(.headline)
                                     Text((t.dir ?? 1) > 0 ? "LONG" : "SHORT").font(.caption.bold())
+                                        .foregroundStyle((t.dir ?? 1) > 0 ? Theme.up : Theme.down)
                                     Spacer()
-                                    Text(fmtUSD(t.pnl, sign: true)).bold().foregroundStyle(t.pnl >= 0 ? Theme.up : Theme.down)
+                                    Text(fmtUSD(t.pnl, sign: true)).bold().foregroundStyle(pnlColor(t.pnl))
                                 }
                                 Text("\(fmtPrice(t.entry)) → \(fmtPrice(t.exit)) · \(t.why)").font(.caption).foregroundStyle(.secondary)
                                 Text("\(t.opened) — \(t.closed)").font(.caption2).foregroundStyle(.secondary)

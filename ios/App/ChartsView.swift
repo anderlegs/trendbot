@@ -8,6 +8,7 @@ struct ChartsView: View {
     @State private var loadingChart = false
     @State private var analyzing = false
     @State private var error: String?
+    @State private var levels: Levels?
 
     var symbols: [String] { model.status?.symbols ?? ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT"] }
 
@@ -36,8 +37,15 @@ struct ChartsView: View {
                         }
                     }
                     .aspectRatio(1100.0 / 620.0, contentMode: .fit)
-                    Text("4H · синяя линия — максимум канала, оранжевая — минимум. Пробой по тренду = сигнал.")
+                    Text("4H · синяя линия — максимум канала, оранжевая — минимум. Зелёные зоны — поддержка, красные — сопротивление.")
                         .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    if let lv = levels {
+                        Card("Уровни \(coin(symbol)) · цена \(fmtPrice(lv.price))") {
+                            ForEach(Array(lv.resistances.reversed()), id: \.mid) { z in zoneRow(z, res: true, price: lv.price) }
+                            HStack { Text("— цена сейчас —").font(.caption.bold()).foregroundStyle(.yellow); Spacer(); Text(fmtPrice(lv.price)).font(.caption.bold()).foregroundStyle(.yellow) }
+                            ForEach(lv.supports, id: \.mid) { z in zoneRow(z, res: false, price: lv.price) }
+                        }
+                    }
                     Button {
                         Task { await analyze() }
                     } label: {
@@ -60,7 +68,19 @@ struct ChartsView: View {
         }
     }
 
+    func zoneRow(_ z: Zone, res: Bool, price: Double) -> some View {
+        HStack {
+            RoundedRectangle(cornerRadius: 2).fill(res ? Theme.down : Theme.up).frame(width: 4, height: 18)
+            Text(res ? "Сопротивление" : "Поддержка").font(.caption).foregroundStyle(res ? Theme.down : Theme.up)
+            Text("\(fmtPrice(z.lo))–\(fmtPrice(z.hi))").font(.caption.monospacedDigit())
+            Spacer()
+            Text(String(format: "%+.1f%%", (z.mid / price - 1) * 100)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Text("×\(z.touches)").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
     func load() async {
+        levels = try? await API.levels(symbol)
         loadingChart = true
         defer { loadingChart = false }
         do {

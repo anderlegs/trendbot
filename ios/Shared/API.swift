@@ -33,10 +33,31 @@ struct Position: Codable, Identifiable, Hashable {
     let dir: Int
     let entry: Double
     let price: Double
-    let stop: Double
     let qty: Double
     let upnl: Double
+    let stop: Double
+    let tp: Double
+    let liq: Double
+    let leverage: Double
+    let roe: Double
+    let move: Double
+    let bot: Bool
+    let manual: Bool
     let opened: String
+}
+
+struct Zone: Codable, Hashable {
+    let lo: Double
+    let hi: Double
+    let mid: Double
+    let touches: Int
+}
+
+struct Levels: Codable {
+    let symbol: String
+    let price: Double
+    let supports: [Zone]
+    let resistances: [Zone]
 }
 
 struct SignalInfo: Codable, Identifiable, Hashable {
@@ -63,6 +84,7 @@ struct Status: Codable {
     let atrStopMult: Double
     let dailyEma: Int
     let ai: Bool
+    let hasKeys: Bool?
     let positions: [Position]
     let signals: [SignalInfo]
     let tradesCount: Int
@@ -72,6 +94,7 @@ struct Status: Codable {
 
     enum CodingKeys: String, CodingKey {
         case mode, paused, equity, regime, risk, leverage, shorts, symbols, ai, positions, signals, wins, updated
+        case hasKeys = "has_keys"
         case maxPositions = "max_positions", breakoutLen = "breakout_len", exitLen = "exit_len"
         case atrStopMult = "atr_stop_mult", dailyEma = "daily_ema", tradesCount = "trades_count", pnlTotal = "pnl_total"
     }
@@ -188,6 +211,32 @@ enum API {
     static func backtest() async throws -> BacktestResult {
         try decoder.decode(BacktestResult.self, from: try await request("/api/backtest", method: "POST", body: [:], timeout: 600))
     }
+    static func positions() async throws -> [Position] { try decoder.decode([Position].self, from: try await request("/api/positions")) }
+    static func levels(_ symbol: String) async throws -> Levels {
+        try decoder.decode(Levels.self, from: try await request("/api/levels?symbol=\(symbol)", timeout: 30))
+    }
+    /// tp/sl: nil — не трогать, 0 — снять
+    static func setTPSL(_ symbol: String, tp: Double?, sl: Double?) async throws {
+        var b: [String: Any] = ["symbol": symbol]
+        if let tp { b["tp"] = tp }
+        if let sl { b["sl"] = sl }
+        _ = try await request("/api/position/tpsl", method: "POST", body: b)
+    }
+    static func close(_ symbol: String, fraction: Double) async throws {
+        _ = try await request("/api/position/close", method: "POST", body: ["symbol": symbol, "fraction": fraction])
+    }
+    static func giveToBot(_ symbol: String) async throws {
+        _ = try await request("/api/position/auto", method: "POST", body: ["symbol": symbol])
+    }
+    static func advice(_ symbol: String) async throws -> String {
+        try decoder.decode(Reply.self, from: try await request("/api/position/advice", method: "POST", body: ["symbol": symbol], timeout: 180)).reply
+    }
+    static func connect(mode: String, key: String, secret: String) async throws -> String {
+        let d = try await request("/api/keys", method: "POST", body: ["mode": mode, "key": key, "secret": secret], timeout: 60)
+        let j = (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:]
+        let eq = (j["equity"] as? Double) ?? 0
+        return "✅ Режим \(mode.uppercased()), баланс \(String(format: "%.2f", eq)) $"
+    }
     static func resetChat() async throws { _ = try await request("/api/reset_chat", method: "POST", body: [:]) }
 }
 
@@ -205,3 +254,7 @@ func fmtUSD(_ v: Double, sign: Bool = false) -> String {
 }
 
 func coin(_ s: String) -> String { s.replacingOccurrences(of: "USDT", with: "") }
+
+func parseNum(_ s: String) -> Double? {
+    Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces))
+}

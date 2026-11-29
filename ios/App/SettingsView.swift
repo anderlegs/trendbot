@@ -20,9 +20,16 @@ struct SettingsView: View {
     @State private var server = Store.server
     @State private var token = Store.token
     @State private var connMsg = ""
-    @State private var risk = 2.0
-    @State private var lev = 10
-    @State private var maxPos = 3
+    @State private var riskText = ""
+    @State private var levText = ""
+    @State private var maxPosText = ""
+    @State private var mode = "paper"
+    @State private var apiKey = ""
+    @State private var apiSecret = ""
+    @State private var bybitMsg = ""
+    @State private var bybitOK = true
+    @State private var confirmLive = false
+    @FocusState private var focus: Bool
     @State private var shorts = true
     @State private var coins = ""
     @State private var result = ""
@@ -52,21 +59,47 @@ struct SettingsView: View {
                 }
 
                 if let s = model.status {
-                    Section("Риск и плечо") {
-                        Stepper(value: $risk, in: 0.5...10, step: 0.5) {
-                            HStack { Text("Риск на сделку"); Spacer(); Text(String(format: "%g%%", risk)).bold() }
+                    Section {
+                        Picker("Режим", selection: $mode) {
+                            Text("Paper").tag("paper"); Text("Demo").tag("demo"); Text("Live").tag("live")
                         }
-                        if risk > 3 { Text("⚠️ Выше 3% просадки на истории доходили до 55–75%").font(.caption).foregroundStyle(.orange) }
-                        Stepper(value: $lev, in: 1...50) {
-                            HStack { Text("Плечо на бирже"); Spacer(); Text("\(lev)x").bold() }
+                        .pickerStyle(.segmented)
+                        if mode != "paper" {
+                            TextField(s.hasKeys == true ? "API Key (сохранён, можно не вводить)" : "API Key", text: $apiKey)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            SecureField(s.hasKeys == true ? "API Secret (сохранён)" : "API Secret", text: $apiSecret)
                         }
-                        Stepper(value: $maxPos, in: 1...8) {
-                            HStack { Text("Позиций одновременно"); Spacer(); Text("\(maxPos)").bold() }
+                        Button(busy ? "Подключаю…" : "Подключить") {
+                            if mode == "live" { confirmLive = true } else { Task { await connect() } }
+                        }.disabled(busy)
+                        if !bybitMsg.isEmpty { Text(bybitMsg).font(.caption).foregroundStyle(bybitOK ? Theme.up : Theme.down) }
+                        HStack {
+                            Text("Сейчас:")
+                            Text(s.mode.uppercased()).bold().foregroundStyle(s.mode == "live" ? Theme.down : (s.mode == "demo" ? .orange : .secondary))
+                        }.font(.caption)
+                    } header: { Text("Bybit") } footer: {
+                        Text("Ключ создай на bybit.com → профиль → API → «Создать новый ключ» → «Системный». Права: только «Контракты — Ордера и Позиции». Вывод средств НЕ включай. Demo — ключ из демо-торговли (bybit.com → Демо-трейдинг).")
+                    }
+                    .alert("Включить реальную торговлю?", isPresented: $confirmLive) {
+                        Button("Отмена", role: .cancel) {}
+                        Button("Да, торговать реальными деньгами", role: .destructive) { Task { await connect() } }
+                    } message: {
+                        Text("Бот будет сам открывать сделки на твоём счёте Bybit. Возможны убытки. Риск на сделку: \(String(format: "%g", s.risk))%.")
+                    }
+
+                    Section {
+                        numRow("Риск на сделку, %", $riskText, "2")
+                        if let r = parseNum(riskText), r > 3 {
+                            Text("⚠️ Выше 3% просадки на истории доходили до 55–75%").font(.caption).foregroundStyle(.orange)
                         }
+                        numRow("Плечо на бирже, x", $levText, "10")
+                        numRow("Позиций одновременно", $maxPosText, "3")
                         Toggle("Торговать шорты", isOn: $shorts)
                         TextField("Монеты через запятую", text: $coins).textInputAutocapitalization(.characters)
-                        Button(busy ? "Применяю…" : "Применить") { Task { await apply(s) } }.disabled(busy)
+                        Button(busy ? "Применяю…" : "Применить") { focus = false; Task { await apply(s) } }.disabled(busy)
                         if !result.isEmpty { Text(result).font(.caption) }
+                    } header: { Text("Риск и плечо") } footer: {
+                        Text("Объём сделки бот считает от риска: при срабатывании стопа потеря ≈ риск % баланса. Плечо на бирже — запас маржи.")
                     }
                     .onAppear { load(s) }
 
@@ -131,20 +164,46 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Настройки")
+            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Готово") { focus = false } } }
+        }
+    }
+
+    func numRow(_ title: String, _ text: Binding<String>, _ ph: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField(ph, text: text)
+                .keyboardType(.decimalPad).focused($focus)
+                .multilineTextAlignment(.trailing).frame(width: 90)
+                .padding(6).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    func connect() async {
+        busy = true
+        defer { busy = false }
+        do {
+            bybitMsg = try await API.connect(mode: mode, key: apiKey, secret: apiSecret)
+            bybitOK = true
+            apiKey = ""; apiSecret = ""
+            await model.refresh()
+        } catch {
+            bybitMsg = error.localizedDescription; bybitOK = false
         }
     }
 
     func load(_ s: Status) {
-        risk = s.risk; lev = s.leverage; maxPos = s.maxPositions; shorts = s.shorts
+        riskText = String(format: "%g", s.risk); levText = "\(s.leverage)"; maxPosText = "\(s.maxPositions)"
+        shorts = s.shorts; mode = s.mode
         coins = s.symbols.map(coin).joined(separator: ",")
     }
 
     func apply(_ s: Status) async {
         busy = true
         var out: [String] = []
-        if risk != s.risk { out.append(await model.command("/risk \(risk)")) }
-        if lev != s.leverage { out.append(await model.command("/lev \(lev)")) }
-        if maxPos != s.maxPositions { out.append(await model.command("/maxpos \(maxPos)")) }
+        if let risk = parseNum(riskText), risk != s.risk { out.append(await model.command("/risk \(risk)")) }
+        if let lev = parseNum(levText).map({ Int($0) }), lev != s.leverage { out.append(await model.command("/lev \(lev)")) }
+        if let mp = parseNum(maxPosText).map({ Int($0) }), mp != s.maxPositions { out.append(await model.command("/maxpos \(mp)")) }
         if shorts != s.shorts { out.append(await model.command("/shorts \(shorts ? "on" : "off")")) }
         let newCoins = coins.uppercased().replacingOccurrences(of: " ", with: "")
         if newCoins != s.symbols.map(coin).joined(separator: ",") { out.append(await model.command("/coins \(newCoins)")) }

@@ -21,6 +21,7 @@ struct HomeView: View {
                 .padding(.bottom, 20)
             }
             .navigationTitle("Trend Bot")
+            .navigationDestination(for: String.self) { sym in PositionView(symbol: sym) }
             .refreshable { await model.refresh() }
         }
     }
@@ -58,9 +59,9 @@ struct HomeView: View {
         }
     }
 
-    func pill(_ t: String, _ v: String) -> some View {
+    func pill(_ t: String, _ v: String, color: Color = .primary) -> some View {
         VStack(spacing: 2) {
-            Text(v).font(.subheadline.bold())
+            Text(v).font(.subheadline.bold()).foregroundStyle(color)
             Text(t).font(.caption2).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -69,24 +70,21 @@ struct HomeView: View {
     }
 
     func positions(_ s: Status) -> some View {
-        Card("Открытые позиции") {
+        let total = s.positions.reduce(0) { $0 + $1.upnl }
+        return Card {
+            HStack {
+                Text("Открытые позиции").font(.headline).foregroundStyle(.secondary)
+                Spacer()
+                if !s.positions.isEmpty {
+                    Text(fmtUSD(total, sign: true)).font(.headline).foregroundStyle(pnlColor(total))
+                }
+            }
             if s.positions.isEmpty {
-                Text("Нет. Бот ждёт сигнала.").foregroundStyle(.secondary)
+                Text("Нет. Бот ищет точку входа.").foregroundStyle(.secondary)
             }
             ForEach(s.positions) { p in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(coin(p.symbol)).font(.headline)
-                        Text(p.dir > 0 ? "LONG" : "SHORT").font(.caption.bold())
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background((p.dir > 0 ? Theme.up : Theme.down).opacity(0.25), in: Capsule())
-                        Spacer()
-                        Text(fmtUSD(p.upnl, sign: true)).font(.headline).foregroundStyle(p.upnl >= 0 ? Theme.up : Theme.down)
-                    }
-                    Text("Вход \(fmtPrice(p.entry)) · сейчас \(fmtPrice(p.price)) · стоп \(fmtPrice(p.stop))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
+                NavigationLink(value: p.symbol) { PositionRow(p: p) }
+                    .buttonStyle(.plain)
             }
         }
     }
@@ -100,6 +98,7 @@ struct HomeView: View {
                 HStack {
                     Text(coin(g.symbol)).font(.subheadline.bold()).frame(width: 52, alignment: .leading)
                     Text("\(g.side == "LONG" ? "лонг выше" : "шорт ниже") \(fmtPrice(g.level))").font(.subheadline)
+                        .foregroundStyle(g.side == "LONG" ? Theme.up : Theme.down)
                     Spacer()
                     Text(String(format: "%+.1f%%", g.dist)).font(.subheadline.monospacedDigit())
                         .foregroundStyle(abs(g.dist) < 2 ? .orange : .secondary)
@@ -113,7 +112,7 @@ struct HomeView: View {
             HStack {
                 pill("Сделок", "\(s.tradesCount)")
                 pill("В плюс", "\(s.wins)")
-                pill("Итог", fmtUSD(s.pnlTotal, sign: true))
+                pill("Итог", fmtUSD(s.pnlTotal, sign: true), color: pnlColor(s.pnlTotal))
             }
         }
     }
@@ -129,5 +128,41 @@ struct ErrorBanner: View {
         }
         .padding(12)
         .background(Color.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+func pnlColor(_ v: Double) -> Color { v > 0 ? Theme.up : (v < 0 ? Theme.down : .secondary) }
+
+struct PositionRow: View {
+    let p: Position
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 3).fill(p.dir > 0 ? Theme.up : Theme.down).frame(width: 5)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(coin(p.symbol)).font(.headline)
+                    Text(p.dir > 0 ? "LONG" : "SHORT").font(.caption.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background((p.dir > 0 ? Theme.up : Theme.down).opacity(0.25), in: Capsule())
+                        .foregroundStyle(p.dir > 0 ? Theme.up : Theme.down)
+                    Text(String(format: "%gx", p.leverage)).font(.caption).foregroundStyle(.secondary)
+                    if !p.bot { Text("вручную").font(.caption2).foregroundStyle(.orange) }
+                    else if p.manual { Text("ведёшь ты").font(.caption2).foregroundStyle(.orange) }
+                }
+                Text("Вход \(fmtPrice(p.entry)) → \(fmtPrice(p.price))").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text("SL " + (p.stop > 0 ? fmtPrice(p.stop) : "—")).font(.caption2).foregroundStyle(p.stop > 0 ? Theme.down : .orange)
+                    Text("TP " + (p.tp > 0 ? fmtPrice(p.tp) : "—")).font(.caption2).foregroundStyle(p.tp > 0 ? Theme.up : .secondary)
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(fmtUSD(p.upnl, sign: true)).font(.headline).foregroundStyle(pnlColor(p.upnl))
+                Text(String(format: "%+.1f%%", p.roe)).font(.caption.bold()).foregroundStyle(pnlColor(p.roe))
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 }
