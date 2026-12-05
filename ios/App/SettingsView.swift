@@ -38,6 +38,10 @@ struct SettingsView: View {
     @State private var labRunning = false
     @State private var bt: BacktestResult?
     @State private var strategy = ""
+    @State private var strategies: [StrategyInfo] = []
+    @State private var stratMsg = ""
+    @State private var demoText = "100"
+    @State private var demoMsg = ""
 
     var body: some View {
         NavigationStack {
@@ -104,23 +108,76 @@ struct SettingsView: View {
                     .onAppear { load(s) }
 
                     Section {
-                        ForEach(presets) { p in
+                        if strategies.isEmpty {
+                            Button("Загрузить стратегии") { Task { await loadStrategies() } }
+                        }
+                        ForEach(strategies) { st in
                             Button {
-                                Task { result = await model.command("/channel \(p.entry) \(p.exit) \(p.atr)") }
+                                Task {
+                                    do {
+                                        try await API.setStrategy(st.key)
+                                        stratMsg = "✅ Включена «\(st.name)»"
+                                        await loadStrategies(); await model.refresh()
+                                    } catch { stratMsg = error.localizedDescription }
+                                }
                             } label: {
-                                HStack {
-                                    Text(p.name)
+                                HStack(alignment: .top) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(st.name).font(.subheadline.bold()).foregroundStyle(.primary)
+                                        Text(st.desc).font(.caption).foregroundStyle(.secondary)
+                                        Text("Бэктест " + st.stats).font(.caption2)
+                                            .foregroundStyle(st.stats.contains("−") ? Theme.down : Theme.up)
+                                    }
                                     Spacer()
-                                    if s.breakoutLen == p.entry && s.exitLen == p.exit { Image(systemName: "checkmark") }
+                                    if st.active { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
                                 }
                             }
                         }
+                        if !stratMsg.isEmpty { Text(stratMsg).font(.caption) }
                     } header: { Text("Стратегия") } footer: {
-                        Text("Канал входа / выхода в свечах 4H. Быстрее — больше сделок, но на истории хуже. Перед сменой сравни в Лаборатории.")
+                        Text("Нажми на стратегию, чтобы включить. Открытые позиции бот доведёт по их правилам, новые входы — по выбранной. Цифры — бэктест на истории 5 монет, не гарантия.")
+                    }
+                    .task { await loadStrategies() }
+
+                    if s.strategy == nil || s.strategy == "trend" {
+                        Section {
+                            ForEach(presets) { p in
+                                Button {
+                                    Task { result = await model.command("/channel \(p.entry) \(p.exit) \(p.atr)") }
+                                } label: {
+                                    HStack {
+                                        Text(p.name)
+                                        Spacer()
+                                        if s.breakoutLen == p.entry && s.exitLen == p.exit { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        } header: { Text("Канал для «Тренд»") } footer: {
+                            Text("Длина канала входа / выхода в свечах 4H для стратегии «Тренд».")
+                        }
+                    }
+
+                    if s.mode == "demo" {
+                        Section {
+                            numRow("Баланс демо-счёта, $", $demoText, "100")
+                            Button("Выставить баланс") {
+                                focus = false
+                                Task {
+                                    do {
+                                        let eq = try await API.setDemoBalance(parseNum(demoText) ?? 100)
+                                        demoMsg = String(format: "✅ Баланс: %.2f $", eq)
+                                        await model.refresh()
+                                    } catch { demoMsg = error.localizedDescription }
+                                }
+                            }
+                            if !demoMsg.isEmpty { Text(demoMsg).font(.caption) }
+                        } header: { Text("Демо-счёт") } footer: {
+                            Text("Виртуальные деньги Bybit. Можно начать заново с любой суммой (если нет открытых позиций).")
+                        }
                     }
 
                     Section("Лаборатория стратегий") {
-                        Button(labRunning ? "Считаю (1–3 мин)…" : "Сравнить 5 вариантов на истории") {
+                        Button(labRunning ? "Считаю (1–3 мин)…" : "Сравнить все стратегии на истории") {
                             Task {
                                 labRunning = true
                                 lab = (try? await API.lab()) ?? []
@@ -166,6 +223,10 @@ struct SettingsView: View {
             .navigationTitle("Настройки")
             .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Готово") { focus = false } } }
         }
+    }
+
+    func loadStrategies() async {
+        if let l = try? await API.strategies() { strategies = l }
     }
 
     func numRow(_ title: String, _ text: Binding<String>, _ ph: String) -> some View {

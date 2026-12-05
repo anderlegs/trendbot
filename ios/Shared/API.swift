@@ -91,9 +91,12 @@ struct Status: Codable {
     let wins: Int
     let pnlTotal: Double
     let updated: String
+    let strategy: String?
+    let strategyName: String?
 
     enum CodingKeys: String, CodingKey {
-        case mode, paused, equity, regime, risk, leverage, shorts, symbols, ai, positions, signals, wins, updated
+        case mode, paused, equity, regime, risk, leverage, shorts, symbols, ai, positions, signals, wins, updated, strategy
+        case strategyName = "strategy_name"
         case hasKeys = "has_keys"
         case maxPositions = "max_positions", breakoutLen = "breakout_len", exitLen = "exit_len"
         case atrStopMult = "atr_stop_mult", dailyEma = "daily_ema", tradesCount = "trades_count", pnlTotal = "pnl_total"
@@ -117,6 +120,15 @@ struct BotEvent: Codable, Identifiable, Hashable {
     let id: Int
     let time: String
     let text: String
+}
+
+struct StrategyInfo: Codable, Identifiable, Hashable {
+    var id: String { key }
+    let key: String
+    let name: String
+    let desc: String
+    let stats: String
+    let active: Bool
 }
 
 struct LabRow: Codable, Identifiable, Hashable {
@@ -204,6 +216,16 @@ enum API {
     }
     static func pause(_ p: Bool) async throws {
         _ = try await request("/api/pause", method: "POST", body: ["paused": p])
+    }
+    static func strategies() async throws -> [StrategyInfo] {
+        try decoder.decode([StrategyInfo].self, from: try await request("/api/strategies"))
+    }
+    static func setStrategy(_ key: String) async throws {
+        _ = try await request("/api/strategy", method: "POST", body: ["key": key])
+    }
+    static func setDemoBalance(_ amount: Double) async throws -> Double {
+        let d = try await request("/api/demo_balance", method: "POST", body: ["amount": amount])
+        return ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["equity"] as? Double) ?? amount
     }
     static func lab() async throws -> [LabRow] {
         try decoder.decode([LabRow].self, from: try await request("/api/lab", method: "POST", body: [:], timeout: 600))

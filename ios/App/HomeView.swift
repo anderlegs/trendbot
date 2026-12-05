@@ -47,6 +47,12 @@ struct HomeView: View {
                 Text(s.regime > 0 ? "Рынок бычий — ищу лонги" : s.regime < 0 ? (s.shorts ? "Рынок медвежий — ищу шорты" : "Рынок медвежий — входов нет") : "Режим рынка определяется…")
                     .font(.subheadline)
             }
+            if let name = s.strategyName {
+                HStack(spacing: 8) {
+                    Image(systemName: "brain.head.profile").foregroundStyle(Theme.accent)
+                    Text("Стратегия: \(name)").font(.subheadline)
+                }
+            }
             Toggle(isOn: Binding(get: { !s.paused }, set: { on in Task { await model.setPaused(!on) } })) {
                 Text(s.paused ? "⏸ Пауза — новые сделки не открываю" : "▶️ Бот ищет входы").font(.subheadline)
             }
@@ -90,7 +96,7 @@ struct HomeView: View {
     }
 
     func signals(_ s: Status) -> some View {
-        Card("До сигнала (пробой канала \(s.breakoutLen) свечей 4H)") {
+        Card(["trend", "fast", "swing", nil].contains(s.strategy) ? "До сигнала (пробой канала 4H)" : "Цены и канал 4H (для справки)") {
             if s.signals.isEmpty {
                 Text(s.regime == 0 ? "Ждём данных…" : "Нет активных ожиданий").foregroundStyle(.secondary)
             }
